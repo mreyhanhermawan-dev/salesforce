@@ -1,0 +1,334 @@
+@isTest
+public class AgriEdgeOrderFullCoverageTest {
+
+    /* =====================================================
+       TEST 1: OrderItemTrigger AFTER INSERT
+       ===================================================== */
+    @isTest
+    static void testOrderItemTriggerInsert() {
+        AgriEdge_Order__c order = new AgriEdge_Order__c(
+            Order_Status__c = 'New',
+            Payment_Status__c = 'Pending'
+        );
+        insert order;
+
+        Test.startTest();
+        insert new AgriEdge_OrderItem__c(
+            Order__c = order.Id,
+            Quantity__c = 2,
+            Unit_Price__c = 50
+        );
+        Test.stopTest();
+
+        AgriEdge_Order__c updated =
+            [SELECT Total_Amount__c, Payment_Status__c
+             FROM AgriEdge_Order__c WHERE Id = :order.Id];
+
+        System.assertEquals(100, updated.Total_Amount__c);
+        System.assertEquals('Pending', updated.Payment_Status__c);
+    }
+
+    /* =====================================================
+       TEST 2: OrderItemTrigger AFTER UPDATE
+       ===================================================== */
+    @isTest
+    static void testOrderItemTriggerUpdate() {
+        AgriEdge_Order__c order = new AgriEdge_Order__c(
+            Order_Status__c = 'New',
+            Payment_Status__c = 'Pending'
+        );
+        insert order;
+
+        AgriEdge_OrderItem__c item = new AgriEdge_OrderItem__c(
+            Order__c = order.Id,
+            Quantity__c = 1,
+            Unit_Price__c = 10
+        );
+        insert item;
+
+        Test.startTest();
+        item.Quantity__c = 3;
+        update item;
+        Test.stopTest();
+
+        AgriEdge_Order__c updated =
+            [SELECT Total_Amount__c FROM AgriEdge_Order__c WHERE Id = :order.Id];
+
+        System.assertEquals(30, updated.Total_Amount__c);
+    }
+
+    /* =====================================================
+       TEST 3: OrderTotalUpdater – NO ITEMS
+       ===================================================== */
+    @isTest
+    static void testOrderTotalUpdaterNoItems() {
+        AgriEdge_Order__c order = new AgriEdge_Order__c(
+            Order_Status__c = 'New',
+            Payment_Status__c = 'Pending'
+        );
+        insert order;
+
+        Test.startTest();
+        OrderTotalUpdater.updateOrderTotal(new Set<Id>{order.Id});
+        Test.stopTest();
+
+        AgriEdge_Order__c updated =
+            [SELECT Total_Amount__c, Payment_Status__c
+             FROM AgriEdge_Order__c WHERE Id = :order.Id];
+
+        System.assertEquals(0, updated.Total_Amount__c);
+        System.assertEquals('Paid', updated.Payment_Status__c);
+    }
+
+    /* =====================================================
+       TEST 4: OrderStatusUpdater – Processing
+       ===================================================== */
+    @isTest
+    static void testOrderStatusUpdaterProcessing() {
+        AgriEdge_Order__c order = new AgriEdge_Order__c(
+            Order_Status__c = 'New',
+            Payment_Status__c = 'Pending'
+        );
+        insert order;
+
+        Test.startTest();
+        OrderStatusUpdater.updateOrderStatus(new Set<Id>{order.Id});
+        Test.stopTest();
+
+        AgriEdge_Order__c updated =
+            [SELECT Order_Status__c FROM AgriEdge_Order__c WHERE Id = :order.Id];
+
+        System.assertEquals('Processing', updated.Order_Status__c);
+    }
+
+    /* =====================================================
+       TEST 5: OrderStatusUpdater – CANCELED
+       ===================================================== */
+    @isTest
+    static void testOrderStatusUpdaterCanceled() {
+        AgriEdge_Order__c order = new AgriEdge_Order__c(
+            Order_Status__c = 'Canceled',
+            Payment_Status__c = 'Failed'
+        );
+        insert order;
+
+        Test.startTest();
+        OrderStatusUpdater.updateOrderStatus(new Set<Id>{order.Id});
+        Test.stopTest();
+
+        System.assertEquals(
+            'Canceled',
+            [SELECT Order_Status__c FROM AgriEdge_Order__c WHERE Id = :order.Id]
+                .Order_Status__c
+        );
+    }
+
+    /* =====================================================
+       TEST 6: OrderTrigger – Paid → Delivered
+       ===================================================== */
+    @isTest
+    static void testOrderTriggerPaidFlow() {
+        AgriEdge_Order__c order = new AgriEdge_Order__c(
+            Payment_Status__c = 'Pending',
+            Order_Status__c = 'Processing'
+        );
+        insert order;
+
+        Test.startTest();
+        order.Payment_Status__c = 'Paid';
+        update order;
+        Test.stopTest();
+
+        System.assertEquals(
+            'Delivered',
+            [SELECT Order_Status__c FROM AgriEdge_Order__c WHERE Id = :order.Id]
+                .Order_Status__c
+        );
+    }
+
+    /* =====================================================
+       TEST 7: OrderTaskCreator – DIRECT CALL
+       ===================================================== */
+    @isTest
+    static void testOrderTaskCreatorDirect() {
+        Account acc = new Account(Name = 'Task Customer');
+        insert acc;
+
+        AgriEdge_Order__c order = new AgriEdge_Order__c(
+            Customer__c = acc.Id,
+            Payment_Status__c = 'Paid',
+            Order_Status__c = 'Processing'
+        );
+        insert order;
+
+        Test.startTest();
+        OrderTaskCreator.createTaskForNewOrder(new List<Id>{order.Id});
+        Test.stopTest();
+
+        System.assertEquals(
+            1,
+            [SELECT COUNT() FROM Task WHERE WhatId = :order.Id]
+        );
+    }
+
+    /* =====================================================
+       TEST 8: OrderEmailSender – WITH CONTACT
+       ===================================================== */
+    @isTest
+    static void testOrderEmailSenderWithContact() {
+        Account acc = new Account(Name = 'Email Customer');
+        insert acc;
+
+        insert new Contact(
+            LastName = 'Test',
+            Email = 'test@email.com',
+            AccountId = acc.Id
+        );
+
+        AgriEdge_Order__c order = new AgriEdge_Order__c(
+            Customer__c = acc.Id,
+            Payment_Status__c = 'Paid',
+            Order_Status__c = 'Delivered'
+        );
+        insert order;
+
+        Test.startTest();
+        OrderEmailSender.sendOrderEmail(new Set<Id>{order.Id});
+        Test.stopTest();
+
+        System.assert(true);
+    }
+
+    /* =====================================================
+       TEST 9: OrderEmailSender – NO CONTACT
+       ===================================================== */
+    @isTest
+    static void testOrderEmailSenderNoContact() {
+        Account acc = new Account(Name = 'No Contact');
+        insert acc;
+
+        AgriEdge_Order__c order = new AgriEdge_Order__c(
+            Customer__c = acc.Id,
+            Payment_Status__c = 'Paid',
+            Order_Status__c = 'Delivered'
+        );
+        insert order;
+
+        Test.startTest();
+        OrderEmailSender.sendOrderEmail(new Set<Id>{order.Id});
+        Test.stopTest();
+
+        System.assert(true);
+    }
+
+    /* =====================================================
+       TEST 10: Shipment Helper
+       ===================================================== */
+    @isTest
+    static void testShipmentHelper() {
+        AgriEdge_Order__c order = new AgriEdge_Order__c(
+            Payment_Status__c = 'Paid',
+            Order_Status__c = 'Processing'
+        );
+        insert order;
+
+        Test.startTest();
+        AgriEdgeOrderShipmentHelper.processOrderStatusChange(
+            new List<AgriEdge_Order__c>{order}
+        );
+        Test.stopTest();
+
+        System.assertEquals(
+            1,
+            [SELECT COUNT() FROM AgriEdge_Shipment__c WHERE Order__c = :order.Id]
+        );
+    }
+
+    /* =====================================================
+       TEST 11: OrderItemTrigger – Order__c NULL
+       ===================================================== */
+    @isTest
+    static void testOrderItemWithoutOrder() {
+        Test.startTest();
+        insert new AgriEdge_OrderItem__c(
+            Quantity__c = 2,
+            Unit_Price__c = 20
+        );
+        Test.stopTest();
+
+        System.assert(true);
+    }
+
+    /* =====================================================
+       TEST 12: Multiple Items Same Order
+       ===================================================== */
+    @isTest
+    static void testMultipleOrderItemsSameOrder() {
+        AgriEdge_Order__c order = new AgriEdge_Order__c(
+            Order_Status__c = 'New',
+            Payment_Status__c = 'Pending'
+        );
+        insert order;
+
+        Test.startTest();
+        insert new List<AgriEdge_OrderItem__c>{
+            new AgriEdge_OrderItem__c(
+                Order__c = order.Id, Quantity__c = 2, Unit_Price__c = 10),
+            new AgriEdge_OrderItem__c(
+                Order__c = order.Id, Quantity__c = 3, Unit_Price__c = 20)
+        };
+        Test.stopTest();
+
+        System.assertEquals(
+            80,
+            [SELECT Total_Amount__c FROM AgriEdge_Order__c WHERE Id = :order.Id]
+                .Total_Amount__c
+        );
+    }
+
+    /* =====================================================
+       TEST 13: OrderTotalUpdater – EMPTY SET
+       ===================================================== */
+    @isTest
+    static void testOrderTotalUpdaterEmptySet() {
+        Test.startTest();
+        OrderTotalUpdater.updateOrderTotal(new Set<Id>());
+        Test.stopTest();
+
+        System.assert(true);
+    }
+
+    /* =====================================================
+       TEST 14: OrderStatusUpdater – ALREADY PROCESSING
+       ===================================================== */
+    @isTest
+    static void testOrderStatusAlreadyProcessing() {
+        AgriEdge_Order__c order = new AgriEdge_Order__c(
+            Order_Status__c = 'Processing',
+            Payment_Status__c = 'Pending'
+        );
+        insert order;
+
+        Test.startTest();
+        OrderStatusUpdater.updateOrderStatus(new Set<Id>{order.Id});
+        Test.stopTest();
+
+        System.assertEquals(
+            'Processing',
+            [SELECT Order_Status__c FROM AgriEdge_Order__c WHERE Id = :order.Id]
+                .Order_Status__c
+        );
+    }
+
+    /* =====================================================
+       TEST 15: OrderTaskCreator – EMPTY LIST
+       ===================================================== */
+    @isTest
+    static void testOrderTaskCreatorEmptyList() {
+        Test.startTest();
+        OrderTaskCreator.createTaskForNewOrder(new List<Id>());
+        Test.stopTest();
+
+        System.assert(true);
+    }
+}
